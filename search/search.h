@@ -78,6 +78,7 @@
 
 class QState;
 class SearchHashTable;
+class AnalysisCache;
 class ExistsHashTable;
 
 struct SplitPoint;
@@ -137,6 +138,7 @@ class Searcher
 
   //HASHTABLE-------------------------------------------------------------------
   SearchHashTable* mainHash;
+  AnalysisCache* analysisCache;
 
   //MOVE ORDERING AND PRUNING--------------------------------------------------
   //History Heuristic
@@ -182,7 +184,7 @@ class Searcher
   //CONSTRUCTION----------------------------------------------------------------
   public:
   Searcher();
-  Searcher(SearchParams params);
+  Searcher(SearchParams params, AnalysisCache* analysisCache = NULL);
   ~Searcher();
 
   private:
@@ -207,6 +209,8 @@ class Searcher
   //Get the number of root moves generated (note that winlosspruning may make this smaller than
   //the true number of legal moves)
   int getNumRootMoves();
+
+  bool wasInterrupted() const { return didInterruptOrTimeout; }
 
   //MAIN INTERFACE-----------------------------------------------------------------------------
 

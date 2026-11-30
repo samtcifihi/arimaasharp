@@ -6,6 +6,12 @@ The release of this code is mostly to make it available out of historical intere
 
 See LICENSE file for license.
 
+On Linux and WSL, `sharp2015 analyze MOVESFILE -analysiscache FILE` reuses
+symmetric static evaluations from earlier analyses. The file is about 4 MiB.
+Sharp uses its regular in-memory transposition table for search scores and moves.
+If a process already has the file open for analysis or the file is incompatible,
+Sharp searches without the disk cache.
+
 
 
 

@@ -16,6 +16,7 @@
 #include "../learning/learner.h"
 #include "../learning/featuremove.h"
 #include "../eval/eval.h"
+#include "../search/analysiscache.h"
 #include "../search/search.h"
 #include "../search/searchparams.h"
 #include "../search/searchmovegen.h"
@@ -121,8 +122,8 @@ static bool handleMovesFromCommand(const vector<string>& mainCommand, vector<Boa
 
 static void applyExtraMoves(Board& board, BoardHistory& hist, const vector<move_t>& moves);
 
-static void performSingleSearch(const Board& b, const BoardHistory& hist, int depth, double time, const TimeControl& tc, const SearchParams& params);
-static void performMultiSearch(const vector<Board>& boards, const vector<BoardHistory>& hists,int depth, double time, const TimeControl& tc, const SearchParams& params);
+static void performSingleSearch(const Board& b, const BoardHistory& hist, int depth, double time, const TimeControl& tc, const SearchParams& params, AnalysisCache* cache = NULL);
+static void performMultiSearch(const vector<Board>& boards, const vector<BoardHistory>& hists,int depth, double time, const TimeControl& tc, const SearchParams& params, AnalysisCache* cache = NULL);
 
 static void performSingleEval(const Board& b, pla_t mainPla);
 static void performMultiEval(const vector<Board>& boards, pla_t mainPla);
@@ -244,7 +245,7 @@ int MainFuncs::searchPos(int argc, const char* const *argv)
 
 int MainFuncs::searchMoves(int argc, const char* const *argv)
 {  
-  const char* usage =
+  string usage =
       "movesfile [platurn] "
       "<-d depth> "
       "<-t time> "
@@ -267,9 +268,9 @@ int MainFuncs::searchMoves(int argc, const char* const *argv)
       "<-exclude commaseparated list of hashes or moves to forbid>"
       "<-excludesteps commaseparated list of stepsets to forbid>";
   const char* required = "";
-  const char* allowed = "d t tc v vb ve novieweval threads m hashmem idx rootbias safeprune nonullmove noreduce avoidearly mainpla exclude excludesteps rdelta seed";
+  string allowed = "d t tc v vb ve novieweval threads m hashmem idx rootbias safeprune nonullmove noreduce avoidearly mainpla exclude excludesteps rdelta seed";
   const char* empty = "vb ve novieweval safeprune nonullmove noreduce avoidearly";
-  const char* nonempty = "d t tc threads m hashmem idx rootbias exclude excludesteps rdelta seed mainpla";
+  string nonempty = "d t tc threads m hashmem idx rootbias exclude excludesteps rdelta seed mainpla";
 
   if(!Init::ARIMAA_DEV) {
     usage =
@@ -287,6 +288,12 @@ int MainFuncs::searchMoves(int argc, const char* const *argv)
     empty = "safeprune";
     nonempty = "d t threads m hashmem exclude excludesteps";
   }
+
+#ifndef _WIN32
+  usage += " <-analysiscache FILE (reuse static evaluations between searches)>";
+  allowed += " analysiscache";
+  nonempty += " analysiscache";
+#endif
 
   vector<string> mainCommand = Command::parseCommand(argc, argv, usage, required, allowed, empty, nonempty);
   map<string,string> flags = Command::parseFlags(argc, argv, usage, required, allowed, empty, nonempty);
@@ -331,6 +338,9 @@ int MainFuncs::searchMoves(int argc, const char* const *argv)
   if(!success)
   {Command::printHelp(argc,argv,usage); return EXIT_FAILURE;}
 
+  const string cachePath = Command::getString(flags,"analysiscache",string());
+  AnalysisCache cache(cachePath);
+  AnalysisCache* searchCache = cachePath.empty() ? NULL : &cache;
   if(boards.size() == 1)
   {
     Board board = boards[0];
@@ -349,7 +359,7 @@ int MainFuncs::searchMoves(int argc, const char* const *argv)
       params.viewEvaluate = !noViewEval;
     }
 
-    performSingleSearch(board, hist, depth, time, tc, params);
+    performSingleSearch(board, hist, depth, time, tc, params, searchCache);
   }
   else
   {
@@ -361,7 +371,7 @@ int MainFuncs::searchMoves(int argc, const char* const *argv)
       Global::fatalError("Cannot use -exclude for multiple positions");
     SearchParams params;
     initParams(params,numThreads,useHashMem,hashMem,rootBias,safePruning,noNullMove,noReduce,avoidEarlyStuff,mainPla,excludes,excludeSteps,NULL,randomize,rDelta,seed);
-    performMultiSearch(boards, hists, depth, time, tc, params);
+    performMultiSearch(boards, hists, depth, time, tc, params, searchCache);
   }
   return EXIT_SUCCESS;
 }
@@ -787,7 +797,7 @@ static bool handleMovesFromCommand(const vector<string>& mainCommand, vector<Boa
 }
 
 static void performSingleSearch(const Board& b, const BoardHistory& hist, int depth, double time,
-    const TimeControl& tc, const SearchParams& params)
+    const TimeControl& tc, const SearchParams& params, AnalysisCache* cache)
 {
   cout << b << endl;
   double min, normal, max;
@@ -795,17 +805,19 @@ static void performSingleSearch(const Board& b, const BoardHistory& hist, int de
   if(min < SearchParams::AUTO_TIME)
     cout << "Base Time: " << min << "/" << normal << "/" << max << endl;
 
-  Searcher searcher(params);
+  Searcher searcher(params,cache);
   searcher.setTimeControl(tc);
   searcher.searchID(b,hist,depth,time,true);
   SearchStats::printBasic(cout,searcher.stats);
   cout << searcher.stats << endl;
+  if(searcher.wasInterrupted())
+    cout << "Analysis interrupted" << endl;
 }
 
 static void performMultiSearch(const vector<Board>& boards, const vector<BoardHistory>& hists, int depth, double time,
-    const TimeControl& tc, const SearchParams& params)
+    const TimeControl& tc, const SearchParams& params, AnalysisCache* cache)
 {
-  Searcher searcher(params);
+  Searcher searcher(params,cache);
   searcher.setTimeControl(tc);
   for(int i = 0; i<(int)boards.size(); i++)
   {

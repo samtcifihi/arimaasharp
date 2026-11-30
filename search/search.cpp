@@ -16,6 +16,7 @@
 #include "../board/boardtrees.h"
 #include "../eval/eval.h"
 #include "../learning/featuremove.h"
+#include "../search/analysiscache.h"
 #include "../search/search.h"
 #include "../search/searchparams.h"
 #include "../search/searchutils.h"
@@ -36,10 +37,11 @@ Searcher::Searcher()
   init();
 }
 
-Searcher::Searcher(SearchParams p)
+Searcher::Searcher(SearchParams p, AnalysisCache* cache)
 {
   params = p;
   init();
+  analysisCache = cache;
 }
 
 void Searcher::init()
@@ -53,6 +55,7 @@ void Searcher::init()
   idpvLen = 0;
 
   mainHash = new SearchHashTable(params.mainHashExp);
+  analysisCache = NULL;
 
   searchTree = NULL;
 
@@ -2331,10 +2334,15 @@ move_t Searcher::getMove(move_t* mv, int* hm, int numMoves, int idx)
 
 eval_t Searcher::evaluate(SearchThread* curThread, Board& b, bool print)
 {
-  curThread->stats.evalCalls++;
-
   //Override the mainpla used for special early eval and asymmetric eval
   pla_t mPla = params.overrideMainPla ? params.overrideMainPlaTo : mainPla;
+  const bool cacheable = analysisCache != NULL && !print && mPla == NPLA &&
+      !params.avoidEarlyTrade && !params.avoidEarlyBlockade && !params.randomize;
+  eval_t eval;
+  if(cacheable && analysisCache->lookup(b.sitCurrentHash,eval))
+    return eval;
+
+  curThread->stats.evalCalls++;
 
   eval_t earlyBlockadePenalty = 0;
   if(params.avoidEarlyBlockade && mainBoard.turnNumber <= SearchParams::EARLY_BLOCKADE_TURN_HALF && mPla != NPLA)
@@ -2348,7 +2356,7 @@ eval_t Searcher::evaluate(SearchThread* curThread, Board& b, bool print)
       earlyBlockadePenalty /= 2;
   }
 
-  eval_t eval = Eval::evaluate(b,mPla,earlyBlockadePenalty,(print ? params.output : NULL));
+  eval = Eval::evaluate(b,mPla,earlyBlockadePenalty,(print ? params.output : NULL));
 
   if(params.avoidEarlyTrade && mainBoard.turnNumber <= SearchParams::EARLY_TRADE_TURN_MAX && mPla != NPLA)
   {
@@ -2391,6 +2399,8 @@ eval_t Searcher::evaluate(SearchThread* curThread, Board& b, bool print)
     eval += randvalues2-params.randDelta;
   }
 
+  if(cacheable)
+    analysisCache->record(b.sitCurrentHash,eval);
   return eval;
 }
 
